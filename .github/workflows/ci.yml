@@ -1,7 +1,17 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -18,12 +28,17 @@ jobs:
       - name: Build MCP client
         working-directory: mcp-client
         run: mvn -B -DskipTests package
+
   terraform:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
-      - working-directory: terraform
+      - name: Format check
+        working-directory: terraform
+        run: terraform fmt -check -recursive
+      - name: Init and validate (no backend, no AWS calls)
+        working-directory: terraform
         run: |
           terraform init -backend=false
           terraform validate
