@@ -64,3 +64,4 @@ server + Java MCP client, single-page dashboard.
 See `docs/RUN.md` for exact run steps.
 
 Not included yet: cost intelligence, security intelligence, React/TypeScript UI, Kafka, Redis, Kubernetes.
+"# CloudPilot" 
