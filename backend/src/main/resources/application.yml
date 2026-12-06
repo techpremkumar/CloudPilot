@@ -1,0 +1,103 @@
+spring:
+  application:
+    name: cloudpilot
+  threads:
+    virtual:
+      enabled: true
+  http:
+    client:
+      # Fail a stalled local-model request quickly instead of leaving a CPU-bound generation running.
+      connect-timeout: 5s
+      read-timeout: 115s
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/cloudpilot}
+    username: ${DB_USER:cloudpilot}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 8
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  ai:
+    mcp:
+      server:
+        enabled: true
+        # Stateless Streamable HTTP keeps every call a plain authenticated HTTP request, so JWT/RBAC applies.
+        protocol: STATELESS
+        type: SYNC
+        name: cloudpilot
+        version: 0.1.0
+        request-timeout: 180s
+        instructions: |
+          CloudPilot exposes cloud monitoring, incident investigation, recovery-plan and audit capabilities.
+          Every call is authenticated with a CloudPilot bearer token and authorised by role.
+          The agent may investigate and propose, but recovery approval requires an APPROVER or ADMIN human.
+        streamable-http:
+          mcp-endpoint: /mcp
+    ollama:
+      base-url: ${OLLAMA_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_AGENT_MODEL:llama3.2:3b}
+          temperature: 0.2
+          num-ctx: 8192
+          num-predict: 160        # bounded so a slow CPU model still answers inside the agent deadline
+      embedding:
+        options:
+          model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 768          # nomic-embed-text
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        table-name: cloudpilot_knowledge
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+cloudpilot:
+  provider: ${CLOUDPILOT_PROVIDER:local}   # local = this machine (free), aws = EC2 via CloudWatch
+  security:
+    jwt-secret: ${JWT_SECRET:}              # REQUIRED, 32+ chars
+    access-token-ttl: 15m
+    max-failed-logins: 5
+    lockout-window: 15m
+    bootstrap-admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    bootstrap-admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  monitoring:
+    poll-interval-ms: 10000                 # use 60000+ for aws (CloudWatch is delayed and billed per call)
+    initial-delay-ms: 5000
+    cpu-threshold: 80
+    consecutive-samples: 3
+  aws:
+    region: ${AWS_REGION:ap-south-1}
+    operator-profile: ${AWS_OPERATOR_PROFILE:cloudpilot-operator}
+  llm:
+    enabled: true
+    base-url: ${OLLAMA_URL:http://localhost:11434}
+    model: ${OLLAMA_MODEL:llama3.1:8b}
+    timeout-seconds: 90
+  recovery:
+    approval-ttl-minutes: 30
+    verify-timeout-seconds: 60
+  agents:
+    llm-enabled: ${CLOUDPILOT_AGENTS_LLM:true}
+    model: ${OLLAMA_AGENT_MODEL:llama3.2:3b}
+    max-tool-calls: 3
+    timeout-seconds: 120
+    max-retries: 0            # a timeout is final; retrying a slow CPU model only doubles the wait
+    history-limit: 100
+    rag-enabled: ${CLOUDPILOT_AGENTS_RAG:true}
+    rag-top-k: 4

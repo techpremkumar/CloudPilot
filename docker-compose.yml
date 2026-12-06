@@ -1,0 +1,26 @@
+# Phase 2: Postgres only. Ollama runs natively on the host (saves RAM).
+services:
+  postgres:
+    # pgvector image keeps the same PostgreSQL 16 data format and adds the `vector` extension used by Phase 6.
+    image: pgvector/pgvector:pg16
+    container_name: cloudpilot-postgres
+    env_file: .env
+    ports:
+      # Override DB_PORT in .env if 5432 is already in use on the host.
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    command: >
+      postgres
+      -c shared_buffers=128MB
+      -c work_mem=4MB
+      -c max_connections=30
+      -c effective_cache_size=256MB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  pgdata:
