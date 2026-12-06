@@ -6,7 +6,7 @@ The master roadmap was truncated at **“Phase 7 –”**; Phase 7 and later are
 
 ## Verdict
 
-- **Phase 2 — locally green, with one process gap:** all runnable checks pass, but GitHub Actions has never executed because `cloudpilot/` is untracked inside an unrelated portfolio repository.
+- **Phase 2 — green end to end:** all runnable checks pass and GitHub Actions ran green on the dedicated repository (`techpremkumar/CloudPilot`, run 47633945205).
 - **Phase 3 — implemented and tested**, with one scope question: there is no public self-registration endpoint (only ADMIN-created users plus the bootstrap admin).
 - **Phase 4 — partial:** EC2/CloudWatch read paths and guarded reboot exist, but AWS was not called. IAM-role auth, CloudTrail/S3, retries/rate limiting, and real-environment verification are missing.
 - **Phase 5 — implemented and verified (2026-12-06):** Java MCP server over stateless Streamable HTTP plus a Java MCP client; 14 tools, 4 resources, 2 resource templates and 3 prompts with JWT/RBAC checks. See `docs/PHASE5.md`.
@@ -39,7 +39,7 @@ The master roadmap was truncated at **“Phase 7 –”**; Phase 7 and later are
 | Application health | **PASS** | `/actuator/health` → `UP` |
 | Integration tests | **PASS** | 37 tests after Phase 6, 0 failures, 0 errors, 0 skips |
 | Terraform validate | **PASS** | `terraform init -backend=false` + `terraform validate` in Docker; provider `hashicorp/aws 5.100.0`; `terraform/.terraform.lock.hcl` created |
-| GitHub Actions | **UNVERIFIED** | Workflow syntax passes `actionlint`, but `cloudpilot/` has no `.git`; the parent repo is a portfolio site and the folder is untracked, so CI has never run |
+| GitHub Actions | **PASS** | `techpremkumar/CloudPilot` run 47633945205: `backend` and `terraform` jobs both green (37 tests, MCP client build, `terraform fmt`/`validate`); `actionlint` also clean |
 
 Test breakdown: `LocalOperationsTest` 4, `HypothesesTest` 1, `MigrationTest` 2, `SecurityIntegrationTest` 11,
 `McpServerIntegrationTest` 9, `AgentIntegrationTest` 9, `ArchitectureTest` 1.
@@ -114,28 +114,27 @@ blocked.
 | Area | Status |
 |---|---|
 | React + TypeScript + Tailwind + Recharts | Not present; static HTML dashboard only |
-| Spring AI | Present for the MCP server only (Spring AI 1.1.8); no chat model, agent engine, tools or RAG yet |
+| Spring AI | Present: MCP server plus Phase 6 chat/agent engine, read-only tools and structured outputs (Spring AI 1.1.8) |
 | Redis | Not present |
 | Apache Kafka | Not present |
-| pgvector / RAG | Not present |
+| pgvector / RAG | Present: `pgvector/pgvector:pg16`, HNSW 768-dim table, four indexed runbooks, keyword fallback |
 | Prometheus / Grafana / OpenTelemetry | Only Actuator; no dashboards or tracing |
 | Kubernetes manifests | Not present; Docker Compose runs PostgreSQL only |
 | Terraform scope | Only a $1 AWS Budget alarm; no EC2/IAM/S3/CloudTrail resources |
-| CI/CD | Backend + Terraform validation workflow exists; never executed |
+| CI/CD | Backend + Terraform validation workflow runs green on GitHub Actions (`techpremkumar/CloudPilot`) |
 
 ## Blockers and decisions needed
 
 1. **Phase 7+ content** — the prompt is truncated; paste the remainder before a full roadmap is finalized.
-2. **Repository/CI** — CloudPilot needs its own GitHub repository (or a committed home in a repo with Actions) before “CI is green” can be claimed.
-3. **AWS authorisation** — Phase 4 acceptance requires an authorised AWS environment and a cost ceiling. No AWS work should start without explicit approval.
-4. **Registration semantics** — public sign-up vs ADMIN-created accounts.
-5. **Milestone order** — the master prompt orders Phase 4 before Phase 5, but Phase 5 (MCP) is zero-cost and can proceed while AWS access is unavailable.
+2. **AWS authorisation** — Phase 4 acceptance requires an authorised AWS environment and a cost ceiling. No AWS work should start without explicit approval.
+3. **Registration semantics** — public sign-up vs ADMIN-created accounts.
+4. **Milestone order** — the master prompt orders Phase 4 before Phase 5, but Phase 5 (MCP) and Phase 6 (agents) are zero-cost and can continue while AWS access is unavailable.
 
 ## Recommended next sequence
 
-1. Close Phase 2/3 formally: create the CloudPilot repository, commit the baseline, run CI, and confirm the registration requirement.
-2. Phase 6 agents: Spring AI + Ollama, tool-backed agents, structured outputs, execution limits, and approval integration. Reuse the Phase 5 MCP tools as the agent tool surface.
-3. Phase 4 AWS: sandbox-only, budget-guarded, with IAM roles and CloudTrail/S3.
-4. React/TypeScript dashboard, then Redis/Kafka/pgvector/observability/Kubernetes only where justified.
+1. Supply the Phase 7+ prompt text and continue the roadmap.
+2. Phase 4 AWS: sandbox-only, budget-guarded, with IAM roles and CloudTrail/S3 (needs credentials and approval).
+3. React/TypeScript dashboard, then Redis/Kafka/observability/Kubernetes only where justified.
+4. Decide the registration semantics (public sign-up vs ADMIN-created accounts).
 
-Phase 5 is complete; its `McpServerIntegrationTest` adds 9 tests (28 total) and the Java client is verified end to end.
+Phases 5 and 6 are complete: 37 tests pass locally and in CI, and the Java MCP client is verified end to end.

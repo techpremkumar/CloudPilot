@@ -1,5 +1,7 @@
 # CloudPilot (monitoring, AI triage, approval-gated recovery)
 
+[![ci](https://github.com/techpremkumar/CloudPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/techpremkumar/CloudPilot/actions/workflows/ci.yml)
+
 ## Prerequisites
 Java 21, Maven, Docker. Ollama is optional: the agents fall back to deterministic rules without it. For the full
 Phase 6 experience:
