@@ -4,12 +4,20 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.cloudpilot.agent.AgentOrchestrator;
 import dev.cloudpilot.audit.AuditService;
+import dev.cloudpilot.cost.CostQueryService;
+import dev.cloudpilot.cloudprovider.CloudProvider;
 import dev.cloudpilot.investigation.InvestigationService;
+import dev.cloudpilot.mcp.McpCaller;
 import dev.cloudpilot.recovery.RecoveryService;
-import java.util.Map;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.stream.Collectors;
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,20 +37,26 @@ public class CloudPilotMcpTools {
     private final RecoveryService recovery;
     private final AgentOrchestrator agents;
     private final AuditService audit;
+    private final CostQueryService costQueryService;
     private final ObjectMapper mapper;
     private final String provider;
 
+    @Autowired
     public CloudPilotMcpTools(McpQueryService query, InvestigationService investigation, RecoveryService recovery,
-                              AgentOrchestrator agents, AuditService audit, ObjectMapper mapper,
+                              AgentOrchestrator agents, AuditService audit, CostQueryService costQueryService,
+                              ObjectMapper mapper,
                               @Value("${cloudpilot.provider:local}") String provider) {
         this.query = query;
         this.investigation = investigation;
         this.recovery = recovery;
         this.agents = agents;
         this.audit = audit;
+        this.costQueryService = costQueryService;
         this.mapper = mapper;
         this.provider = provider;
     }
+
+    // ==================== Existing Tools (unchanged) ====================
 
     @McpTool(name = "get_platform_overview",
             description = "Summarise the CloudPilot platform: provider, resource count, open incidents, plans waiting "
@@ -215,4 +229,239 @@ public class CloudPilotMcpTools {
             throw new McpToolException("Could not serialise the result");
         }
     }
+
+    // ==================== Phase 8.9 Cost Intelligence MCP Tools ====================
+
+    @McpTool(name = "get_aws_cost_summary",
+            description = "Retrieve AWS cost summary for a date range. Provides total expenditure, currency,",
+            annotations = @McpTool.McpAnnotations(title = "AWS cost summary", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String getAWSCostSummary(
+            @McpToolParam(description = "Start date (yyyy-mm-dd)", required = true) String startDate,
+            @McpToolParam(description = "End date (yyyy-mm-dd)", required = true) String endDate) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            LocalDate sd = LocalDate.parse(startDate);
+            LocalDate ed = LocalDate.parse(endDate);
+            Map<String, Object> summary = costQueryService.getCostSummary(sd, ed);
+            return json(Map.of(
+                    "total_amount", summary.get("total_amount"),
+                    "currency", summary.get("currency"),
+                    "record_count", summary.get("record_count"),
+                    "period_start", startDate,
+                    "period_end", endDate));
+        } catch (Exception e) {
+            throw new McpToolException("Failed to retrieve cost summary: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "get_service_cost_breakdown",
+            description = "Retrieve service-wise cost breakdown for a date range.",
+            annotations = @McpTool.McpAnnotations(title = "Service cost breakdown", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String getServiceCostBreakdown(
+            @McpToolParam(description = "Start date (yyyy-mm-dd)", required = true) String startDate,
+            @McpToolParam(description = "End date (yyyy-mm-dd)", required = true) String endDate) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            LocalDate sd = LocalDate.parse(startDate);
+            LocalDate ed = LocalDate.parse(endDate);
+            Map<String, BigDecimal> breakdown = costQueryService.getServiceCostBreakdown(sd, ed);
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<String, BigDecimal> entry : breakdown.entrySet()) {
+                result.put(entry.getKey(), entry.getValue().toString());
+            }
+            return json(result);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to retrieve service cost breakdown: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "get_daily_cost_trend",
+            description = "Retrieve daily cost trend for the specified number of days for forecasting analysis.",
+            annotations = @McpTool.McpAnnotations(title = "Daily cost trend", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String getDailyCostTrend(
+            @McpToolParam(description = "Number of days back from today (1-90)", required = true) int days) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            if (days < 1 || days > 90) {
+                throw new McpToolException("Days must be between 1 and 90");
+            }
+            List<Map<String, Object>> trend = costQueryService.getDailyCostTrend(days);
+            return json(trend);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to retrieve daily cost trend: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "detect_cost_anomalies",
+            description = "Detect cost anomalies with configurable thresholds. Identifies sudden spending increases.",
+            annotations = @McpTool.McpAnnotations(title = "Cost anomaly detection", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String detectCostAnomalies(
+            @McpToolParam(description = "Optional service name filter", required = false) String serviceName,
+            @McpToolParam(description = "Percentage change threshold (default 50)", required = false) double thresholdPercent) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            if (thresholdPercent <= 0) {
+                thresholdPercent = 50.0; // default
+            }
+            List<Map<String, Object>> anomalies = costQueryService.detectCostAnomalies(
+                    serviceName != null ? serviceName : null, thresholdPercent);
+            return json(anomalies);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to detect cost anomalies: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "analyze_resource_utilization",
+            description = "Analyze resource utilization alongside cost expenditure. Supports EC2, EBS, RDS,",
+            annotations = @McpTool.McpAnnotations(title = "Resource utilization analysis", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String analyzeResourceUtilization(
+            @McpToolParam(description = "Resource type (EC2, EBS, RDS, Load Balancer, NAT Gateway, S3)", required = true) String resourceType,
+            @McpToolParam(description = "Comma-separated list of resource IDs", required = true) String resourceIds,
+            @McpToolParam(description = "Analysis window in days (7-365, default 30)", required = false) int windowDays) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            if (windowDays < 7 || windowDays > 365) {
+                windowDays = 30; // default
+            }
+            String[] ids = resourceIds.split(",");
+            List<Long> idList = new ArrayList<>();
+            for (String id : ids) {
+                idList.add(Long.parseLong(id.trim()));
+            }
+            costQueryService.analyzeResourceUtilization(resourceType, idList, windowDays);
+            return json(Map.of("resource_type", resourceType,
+                    "resource_count", idList.size(),
+                    "window_days", windowDays,
+                    "status", "analysis_started"));
+        } catch (Exception e) {
+            throw new McpToolException("Failed to analyze resource utilization: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "find_underutilized_resources",
+            description = "Identify cloud resources that may be unnecessarily expensive based on utilization analysis.",
+            annotations = @McpTool.McpAnnotations(title = "Underutilized resources", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String findUnderutilizedResources(
+            @McpToolParam(description = "Comma-separated list of resource types (EC2, EBS, RDS, Load Balancer, NAT Gateway, S3)", required = true) String resourceTypes,
+            @McpToolParam(description = "Analysis window in days (7-365, default 30)", required = false) int windowDays,
+            @McpToolParam(description = "Utilization threshold percentage (0-100, default 20)", required = false) double utilizationThreshold) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            if (windowDays < 7 || windowDays > 365) {
+                windowDays = 30;
+            }
+            if (utilizationThreshold < 0 || utilizationThreshold > 100) {
+                utilizationThreshold = 20.0;
+            }
+            String[] types = resourceTypes.split(",");
+            List<String> typeList = new ArrayList<>();
+            for (String t : types) {
+                typeList.add(t.trim());
+            }
+            List<Map<String, Object>> underutilized = costQueryService.getUnderutilizedResources(
+                    typeList, windowDays, utilizationThreshold);
+            return json(underutilized);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to find underutilized resources: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "estimate_optimization_savings",
+            description = "Estimate potential cost savings from identified optimization opportunities.",
+            annotations = @McpTool.McpAnnotations(title = "Optimization savings estimation", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String estimateOptimizationSavings(
+            @McpToolParam(description = "Comma-separated list of opportunity types (EC2_utilization, EBS_unattached, NAT_Gateway, RDS_sizing, High_cost_service)", required = true) String opportunityTypes) {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            String[] types = opportunityTypes.split(",");
+            List<Map<String, Object>> recommendations = costQueryService.getOptimizationRecommendations();
+
+            // Filter by requested opportunity types
+            Set<String> typeSet = new java.util.HashSet<>();
+            for (String t : types) {
+                typeSet.add(t.trim());
+            }
+
+            List<Map<String, Object>> filtered = recommendations.stream()
+                    .filter(r -> {
+                        String recType = (String) r.get("recommendation_type");
+                        return typeSet.isEmpty() || typeSet.contains(recType);
+                    })
+                    .limit(10)
+                    .collect(Collectors.toList());
+
+            BigDecimal totalPotentialSavings = BigDecimal.ZERO;
+            for (Map<String, Object> r : filtered) {
+                BigDecimal savings = (BigDecimal) r.get("estimated_monthly_savings");
+                if (savings != null) {
+                    totalPotentialSavings = totalPotentialSavings.add(savings);
+                }
+            }
+
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("opportunities_analyzed", filtered.size());
+            result.put("total_potential_monthly_savings", totalPotentialSavings);
+            result.put("currency", "USD");
+            result.put("disclaimer",
+                    "Estimated savings are not guaranteed. Actual savings may vary based on implementation, workload patterns, and operational requirements.");
+            result.put("opportunity_details", filtered);
+
+            return json(result);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to estimate optimization savings: " + e.getMessage());
+        }
+    }
+
+    @McpTool(name = "generate_cost_optimization_report",
+            description = "Generate a structured AI-powered cost optimization report with executive summary,",
+            annotations = @McpTool.McpAnnotations(title = "Cost optimization report", readOnlyHint = true,
+                destructiveHint = false, idempotentHint = true, openWorldHint = false))
+    public String generateCostOptimizationReport() {
+        McpCaller.requireAnyRole("ENGINEER", "ADMIN", "VIEWER");
+        try {
+            // Call the agent's optimization report generation
+            Map<String, Object> analysis = costQueryService.generateCostOptimizationReport();
+
+            // Transform to MCP-compatible output
+            Map<String, Object> output = new LinkedHashMap<>();
+            Object execSummary = analysis.get("executive_summary");
+            if (execSummary instanceof Map) {
+                output.put("executive_summary", ((Map<?, ?>) execSummary).get("total_expenditure"));
+            } else {
+                output.put("executive_summary", execSummary);
+            }
+            output.put("total_expenditure", analysis.get("total_expenditure"));
+            output.put("currency", "USD");
+            output.put("highest_cost_services", analysis.get("highest_cost_services"));
+            output.put("detected_anomalies", analysis.get("detected_anomalies"));
+            output.put("underutilized_resources", analysis.get("underutilized_resources"));
+            output.put("optimization_opportunities", analysis.get("optimization_opportunities"));
+            Object savings = analysis.get("estimated_monthly_savings");
+            output.put("estimated_monthly_savings", savings != null ? savings : BigDecimal.ZERO);
+            output.put("estimated_monthly_savings_disclaimer",
+                    "Estimated savings are not guaranteed. Actual savings may vary based on implementation, workload patterns, and operational requirements.");
+            Object risks = analysis.get("operational_risks_summary");
+            output.put("operational_risks_summary", risks != null ? risks : new ArrayList<>());
+            Object actions = analysis.get("recommended_next_actions");
+            output.put("recommended_next_actions", actions != null ? actions : new ArrayList<>());
+            Object evidence = analysis.get("evidence_refs");
+            output.put("evidence_refs", evidence != null ? evidence : new ArrayList<>());
+            Object confidence = analysis.get("confidence_information");
+            output.put("confidence_information", confidence != null ? confidence : "Report generated from available data");
+            output.put("generated_at", new Date());
+
+            return json(output);
+        } catch (Exception e) {
+            throw new McpToolException("Failed to generate cost optimization report: " + e.getMessage());
+        }
+    }
+
+    // Keep the rest of the existing methods and add the new ones above
 }

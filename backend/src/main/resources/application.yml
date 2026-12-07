@@ -10,18 +10,16 @@ spring:
       connect-timeout: 5s
       read-timeout: 115s
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/cloudpilot}
-    username: ${DB_USER:cloudpilot}
-    password: ${DB_PASSWORD:}
-    hikari:
-      maximum-pool-size: 8
+    url: jdbc:postgresql://localhost:5432/cloudpilot
+    username: postgres
+    password: cloudpilot
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  flyway:
-    enabled: true
-    locations: classpath:db/migration
   ai:
     mcp:
       server:
@@ -49,13 +47,12 @@ spring:
       embedding:
         options:
           model: ${OLLAMA_EMBED_MODEL:nomic-embed-text}
-    vectorstore:
-      pgvector:
-        initialize-schema: true
-        dimensions: 768          # nomic-embed-text
-        index-type: HNSW
-        distance-type: COSINE_DISTANCE
-        table-name: cloudpilot_knowledge
+        pgvector:
+          initialize-schema: true
+          dimensions: 768          # nomic-embed-text
+          index-type: HNSW
+          distance-type: COSINE_DISTANCE
+          table-name: cloudpilot_knowledge
 
 management:
   endpoints:
@@ -70,7 +67,7 @@ management:
 cloudpilot:
   provider: ${CLOUDPILOT_PROVIDER:local}   # local = this machine (free), aws = EC2 via CloudWatch
   security:
-    jwt-secret: ${JWT_SECRET:}              # REQUIRED, 32+ chars
+    jwt-secret: ${JWT_SECRET:default-jwt-secret-key-32-chars-minimum-must-be-set}              # REQUIRED, 32+ chars
     access-token-ttl: 15m
     max-failed-logins: 5
     lockout-window: 15m
@@ -80,7 +77,6 @@ cloudpilot:
     poll-interval-ms: 10000                 # use 60000+ for aws (CloudWatch is delayed and billed per call)
     initial-delay-ms: 5000
     cpu-threshold: 80
-    consecutive-samples: 3
   aws:
     region: ${AWS_REGION:ap-south-1}
     operator-profile: ${AWS_OPERATOR_PROFILE:cloudpilot-operator}

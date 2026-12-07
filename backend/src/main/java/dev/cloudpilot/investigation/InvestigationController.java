@@ -15,7 +15,7 @@ class InvestigationController {
         this.service = service;
     }
 
-    @PostMapping("/api/incidents/{id}/investigate")
+    @PostMapping("/api/incidents/{id}/rerun")
     @PreAuthorize("hasAnyRole('ENGINEER','ADMIN')")
     Map<String, String> rerun(@PathVariable long id) {
         service.investigate(id);
